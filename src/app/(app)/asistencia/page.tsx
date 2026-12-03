@@ -3,19 +3,30 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/client";
 import { useSession } from "@/lib/session";
 import { esFestivo, diaSemana, fechaLarga, hoy } from "@/lib/fechas";
-import { CheckCheck, CircleAlert, ShieldAlert } from "lucide-react";
-import { Aviso, Boton, Campo, Chip, Input, Segmentado, Select, Tarjeta, Titulo, Vacio, enfocarPrimerError, useAviso } from "@/components/ui";
+import Link from "next/link";
+import { CheckCheck, CircleAlert, ShieldAlert, Trash2 } from "lucide-react";
+import { Aviso, Boton, BotonIcono, Campo, Chip, Input, Segmentado, Select, Tarjeta, Titulo, Vacio, enfocarPrimerError, useAviso, useConfirmar } from "@/components/ui";
 import { ChipHabilitacion, SelectorObra } from "@/components/comunes";
 import { useObras } from "@/lib/obras";
+import { fechaCorta } from "@/lib/format";
 
 type Hab = { estado: "habilitado" | "por-vencer" | "vencido" | "sin-datos"; motivo: string };
-type Fila = { trabajador_id: string; nombre: string; cargo: string; habilitacion: Hab; puede_trabajar: boolean; marca: { asistio: boolean; motivo: string | null; detalle: string } | null };
-type Resp = { registrada: boolean; personal: Fila[]; motivos: string[]; solo_hoy: boolean; hoy: string };
+type Fila = {
+  trabajador_id: string; nombre: string; cargo: string; habilitacion: Hab; puede_trabajar: boolean;
+  /** false: tiene marca ese día pero ya no figura asignado a la obra (solo lo ve la administración, para corregirlo). */
+  asignado?: boolean;
+  marca: { asistio: boolean; motivo: string | null; detalle: string; registrado_por?: string } | null;
+};
+type Resp = {
+  registrada: boolean; personal: Fila[]; motivos: string[]; solo_hoy: boolean; hoy: string;
+  puede_corregir?: boolean; corte_cerrado?: { id: string; desde: string; hasta: string } | null;
+};
 type Marca = { asistio?: boolean; motivo?: string; detalle?: string };
 
 export default function Asistencia() {
   const { me } = useSession();
   const aviso = useAviso();
+  const confirmar = useConfirmar();
   const { obras, cargando, obraId, setObraId, error: errObras } = useObras();
   const [fecha, setFecha] = useState(hoy());
   const [datos, setDatos] = useState<Resp | null>(null);
@@ -26,7 +37,10 @@ export default function Asistencia() {
   // El SST pasa lista el mismo día; los días anteriores los corrige la administración.
   const soloHoy = !!datos?.solo_hoy;
   const esHoy = fecha === hoy();
-  const puedeEscribir = rolEscribe && (!soloHoy || esHoy);
+  // Un corte cerrado ya pagó ese día: no se toca sin reabrirlo.
+  const cortado = datos?.corte_cerrado ?? null;
+  const puedeEscribir = rolEscribe && (!soloHoy || esHoy) && !cortado;
+  const puedeCorregir = !!datos?.puede_corregir && !me.solo_lectura && !!me.licencia?.escritura && !cortado;
 
   const cargar = useCallback(() => {
     if (!obraId) return;
@@ -57,6 +71,19 @@ export default function Asistencia() {
     } catch (x) { aviso(x instanceof Error ? x.message : "No se pudo guardar", "error"); }
   }
 
+  /** Borra la marca de una persona, o la lista completa del día. Solo la administración. */
+  async function borrar(p?: Fila) {
+    const ok = await confirmar(p
+      ? { titulo: `¿Borrar la asistencia de ${p.nombre}?`, texto: `Queda sin marcar el ${fechaLarga(fecha)}. Si ya está en un corte abierto, recalcúlelo después.`, aceptar: "Borrar", peligro: true }
+      : { titulo: "¿Borrar la asistencia de todo el día?", texto: `Se quitan todas las marcas del ${fechaLarga(fecha)} en esta obra. Si ya está en un corte abierto, recalcúlelo después.`, aceptar: "Borrar todo el día", peligro: true });
+    if (!ok) return;
+    const q = new URLSearchParams({ obra_id: obraId, fecha, ...(p ? { trabajador_id: p.trabajador_id } : {}) });
+    try {
+      const r = await api<{ borradas: number }>(`asistencia?${q}`, { method: "DELETE" });
+      aviso(p ? `Asistencia de ${p.nombre} borrada.` : `Se borraron ${r.borradas} marcas del día.`); void cargar();
+    } catch (x) { aviso(x instanceof Error ? x.message : "No se pudo borrar", "error"); }
+  }
+
   return (
     <>
       <Titulo sub="Registro del encargado SST">Asistencia diaria</Titulo>
@@ -68,9 +95,12 @@ export default function Asistencia() {
       </div>
       <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-suave">
         {fechaLarga(fecha)}{festivo && <Chip tono="acento">Festivo: {festivo.nombre}</Chip>}{diaSemana(fecha) === 0 && <span>· Domingo</span>}
-        {datos?.registrada && <Chip tono="ok" icono={<CheckCheck className="size-3.5" aria-hidden />}>Ya registrada{soloHoy && !esHoy ? "" : ", puede corregirla"}</Chip>}
+        {datos?.registrada && <Chip tono="ok" icono={<CheckCheck className="size-3.5" aria-hidden />}>Ya registrada{(soloHoy && !esHoy) || cortado ? "" : ", puede corregirla"}</Chip>}
+        {puedeCorregir && datos?.registrada && <Boton variante="secundario" tam="sm" icono={<Trash2 className="size-4" aria-hidden />} onClick={() => borrar()}>Borrar el día</Boton>}
       </p>
-      {soloHoy && !esHoy && <div className="mt-3"><Aviso tono="alerta">Está viendo un día anterior: puede consultarlo, pero solo guarda la asistencia de hoy. Si hay algo que corregir, pídalo a administración.</Aviso></div>}
+      {cortado && <div className="mt-3"><Aviso tono="alerta">
+        <span>Este día ya se pagó en el corte cerrado del {fechaCorta(cortado.desde)} al {fechaCorta(cortado.hasta)}. Para corregirlo, <Link href={`/cortes?abrir=${cortado.id}`} className="font-semibold underline">reabra el corte</Link>.</span></Aviso></div>}
+      {soloHoy && !esHoy && !cortado && <div className="mt-3"><Aviso tono="alerta">Está viendo un día anterior: puede consultarlo, pero solo guarda la asistencia de hoy. Si hay algo que corregir, pídalo a administración.</Aviso></div>}
       {(error || errObras) && <div className="mt-3"><Aviso tono="error">{error || errObras}</Aviso></div>}
       {!cargando && !obras.length && !error && !errObras && <div className="mt-4"><Vacio titulo="Primero cree una obra" texto="La asistencia se registra por obra." /></div>}
 
@@ -87,11 +117,15 @@ export default function Asistencia() {
               {hab.map((p) => { const m = marcas[p.trabajador_id] ?? {}; return (
                 <li key={p.trabajador_id} className="py-3">
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0"><p className="font-semibold">{p.nombre}</p>
-                      <p className="text-xs text-suave">{p.cargo || "Sin cargo registrado"}{p.habilitacion.estado === "por-vencer" && <span className="font-semibold text-alerta"> · {p.habilitacion.motivo}</span>}</p></div>
-                    <Segmentado etiqueta={`Asistencia de ${p.nombre}`} valor={m.asistio === undefined ? undefined : m.asistio ? "si" : "no"} ancho deshabilitado={!puedeEscribir}
-                      onChange={(v) => set(p.trabajador_id, { asistio: v === "si" })}
-                      opciones={[{ valor: "si", texto: "Asistió", tono: "ok" }, { valor: "no", texto: "No asistió", tono: "error" }]} />
+                    <div className="min-w-0"><p className="flex flex-wrap items-center gap-2 font-semibold">{p.nombre}{p.asignado === false && <Chip tono="alerta">Ya no está asignado</Chip>}</p>
+                      <p className="text-xs text-suave">{p.cargo || "Sin cargo registrado"}{p.habilitacion.estado === "por-vencer" && <span className="font-semibold text-alerta"> · {p.habilitacion.motivo}</span>}
+                        {puedeCorregir && p.marca?.registrado_por && <span> · marcó {p.marca.registrado_por}</span>}</p></div>
+                    <div className="flex items-center gap-2">
+                      <Segmentado etiqueta={`Asistencia de ${p.nombre}`} valor={m.asistio === undefined ? undefined : m.asistio ? "si" : "no"} ancho deshabilitado={!puedeEscribir}
+                        onChange={(v) => set(p.trabajador_id, { asistio: v === "si" })}
+                        opciones={[{ valor: "si", texto: "Asistió", tono: "ok" }, { valor: "no", texto: "No asistió", tono: "error" }]} />
+                      {puedeCorregir && p.marca && <BotonIcono peligro etiqueta={`Borrar la asistencia de ${p.nombre}`} onClick={() => borrar(p)}><Trash2 className="size-4" aria-hidden /></BotonIcono>}
+                    </div>
                   </div>
                   {intento && m.asistio === undefined && <p className="mt-1 text-sm font-medium text-error" data-error="true" tabIndex={-1}>Marque si asistió o no</p>}
                   {m.asistio === false && <div className="mt-2 grid gap-2 sm:grid-cols-2">

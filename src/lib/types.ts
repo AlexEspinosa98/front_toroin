@@ -92,6 +92,8 @@ export type CorteT = {
   id: string; obra_id: string; obra: string; desde: string; hasta: string; dias: number;
   estado: "abierto" | "cerrado"; notas: string; totales: TotalesCorteT; creado: string; creado_por: string;
   cerrado_en: string | null; cerrado_por: string; filas?: FilaCorteT[]; avisos?: string[];
+  /** Personas que se sacaron a mano de este corte (se les paga en otro). */
+  excluidos?: { trabajador_id: string; nombre: string }[];
 };
 
 export type RegistroT = { id: string; obra_id: string; fecha: string; actividad_id: string; cantidad: number; personas: number; trabajadores: string[]; por_trabajador: Record<string, number>; horas_atraso: number; motivo_atraso: string | null; acciones: string; observaciones: string; fotos: string[]; creado: string };

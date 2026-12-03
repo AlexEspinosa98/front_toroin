@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { Layers, Plus, Scale, ShoppingCart, Trash2, TriangleAlert } from "lucide-react";
+import { Eraser, Layers, Plus, Scale, ShoppingCart, Trash2, TriangleAlert } from "lucide-react";
 import { api } from "@/lib/client";
 import { fmtCOP, fmtNum, fmtPct, fechaCorta } from "@/lib/format";
 import { hoy } from "@/lib/fechas";
@@ -115,20 +115,44 @@ export function Subitems({ obraId, actividadId, puedeEditar, verCostos, onCerrar
   obraId: string; actividadId: string | null; puedeEditar: boolean; verCostos?: boolean; onCerrar: () => void; onGuardado: () => void;
 }) {
   const aviso = useAviso();
+  const confirmar = useConfirmar();
   const [res, setRes] = useState<{ aid: string; d: Datos; filas: Fila[] } | null>(null);
   const [ed, setEd] = useState<{ aid: string; filas: Fila[] } | null>(null);
   const [error, setError] = useState("");
   const [guardando, setGuardando] = useState(false);
   const [vista, setVista] = useState<"subitems" | "costos">("subitems");
+  const [recarga, setRecarga] = useState(0);
 
   useEffect(() => {
     if (!actividadId) return;
     let vivo = true;
     api<Datos>(`obras/${obraId}/actividades/${actividadId}/subitems`)
-      .then((r) => { if (vivo) { setRes({ aid: actividadId, d: r, filas: r.subitems.map(deSubitem) }); setEd(null); setError(""); } })
+      .then((r) => {
+        if (!vivo) return;
+        setRes({ aid: actividadId, d: r, filas: r.subitems.map(deSubitem) });
+        // Tras borrar avance se conservan los cambios sin guardar; solo se actualiza lo ejecutado.
+        const ejec = new Map(r.subitems.map((s) => [s.id, s.ejecutado]));
+        setEd((x) => (x && x.aid === actividadId ? { ...x, filas: x.filas.map((f) => (f.id ? { ...f, ejecutado: ejec.get(f.id) ?? 0 } : f)) } : null));
+        setError("");
+      })
       .catch((e) => vivo && setError(e.message));
     return () => { vivo = false; };
-  }, [obraId, actividadId]);
+  }, [obraId, actividadId, recarga]);
+
+  /** Borra el avance registrado en la bitácora (de un subítem, o del ítem con todos sus subítems). Solo la administración. */
+  async function borrarAvance(id: string, nombre: string, todo = false) {
+    const ok = await confirmar({
+      titulo: `¿Borrar el avance de ${nombre}?`,
+      texto: `${todo ? "Se borra todo lo registrado en la bitácora para este ítem y sus subítems" : "Se borra todo lo registrado en la bitácora para este subítem"}, con sus fotos. Si ya entró a un corte abierto, recalcúlelo después. No se puede deshacer.`,
+      aceptar: "Borrar avance", peligro: true });
+    if (!ok) return;
+    try {
+      const r = await api<{ registros: number }>(`obras/${obraId}/actividades/${id}/avance`, { method: "DELETE" });
+      aviso(`Avance borrado: ${r.registros} registro(s) de bitácora.`);
+      setRecarga((n) => n + 1);
+      onGuardado();
+    } catch (x) { aviso(x instanceof Error ? x.message : "No se pudo borrar", "error"); }
+  }
 
   const d = res?.aid === actividadId ? res.d : null;
   const filas = (ed?.aid === actividadId ? ed.filas : res?.aid === actividadId ? res.filas : []) as Fila[];
@@ -194,6 +218,7 @@ export function Subitems({ obraId, actividadId, puedeEditar, verCostos, onCerrar
             <Chip tono={pasado ? "error" : repartido ? "info" : "neutro"}>Repartido {fmtNum(repartido)} {item.um}</Chip>
             <Chip tono={pasado ? "error" : falta > 0 ? "alerta" : "ok"}>{pasado ? `Se pasó por ${fmtNum(-falta)} ${item.um}` : falta > 0 ? `Falta por repartir ${fmtNum(falta)} ${item.um}` : "Repartido completo"}</Chip>
             {puedeEditar && conAvance.length > 0 && <Boton type="button" tam="sm" variante="secundario" icono={<Scale className="size-4" aria-hidden />} onClick={parejo}>Repartir parejo</Boton>}
+            {puedeEditar && item.ejecutado > 0 && <Boton type="button" tam="sm" variante="fantasma" icono={<Eraser className="size-4" aria-hidden />} onClick={() => borrarAvance(item.id, item.nombre, true)}>Borrar todo el avance</Boton>}
           </div>
           {pasado && <Aviso tono="error">Los subítems suman más de lo contratado. Baje alguna equivalencia antes de guardar.</Aviso>}
 
@@ -229,6 +254,8 @@ export function Subitems({ obraId, actividadId, puedeEditar, verCostos, onCerrar
                   </label>
                   {!!f.ejecutado && <Chip tono="ok">Ejecutado {fmtNum(f.ejecutado)} {f.um}</Chip>}
                   {!!f.ejecutado && !puedeEditar && <Chip tono="neutro">No se puede quitar con avance</Chip>}
+                  {!!f.ejecutado && puedeEditar && f.id && <Boton type="button" tam="sm" variante="fantasma" icono={<Eraser className="size-4" aria-hidden />}
+                    onClick={() => borrarAvance(f.id!, f.nombre)}>Borrar avance</Boton>}
                 </div>
               </li>
             ))}

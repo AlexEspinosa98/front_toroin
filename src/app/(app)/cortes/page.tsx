@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, Banknote, CalendarRange, CircleAlert, Download, HandCoins, Lock, LockOpen, Plus, RefreshCw, Trash2, Users } from "lucide-react";
+import { ArrowLeft, Banknote, CalendarRange, CircleAlert, Download, HandCoins, Lock, LockOpen, Pencil, Plus, RefreshCw, Trash2, UserMinus, UserPlus, Users } from "lucide-react";
 import { api } from "@/lib/client";
 import { useSession } from "@/lib/session";
 import { useObras } from "@/lib/obras";
@@ -37,6 +37,7 @@ function Pantalla() {
   const [ocupado, setOcupado] = useState(false);
   const [nuevo, setNuevo] = useState<{ desde: string; hasta: string; obra_id: string; notas: string } | null>(null);
   const [nuevoP, setNuevoP] = useState<{ trabajador_id: string; fecha: string; concepto: string; valor: number; cuota: number } | null>(null);
+  const [periodo, setPeriodo] = useState<{ desde: string; hasta: string; notas: string } | null>(null);
 
   const puedeEscribir = !me.solo_lectura && me.licencia?.escritura && ["admin", "gerencia", "super_admin"].includes(me.rol);
 
@@ -66,18 +67,41 @@ function Pantalla() {
     } catch (x) { aviso(x instanceof Error ? x.message : "No se pudo crear el corte", "error"); } finally { setOcupado(false); }
   }
 
-  async function guardarFilas(filas: FilaCorteT[], recalcular = false) {
-    if (!abierto) return;
+  /** Guarda el corte abierto. Lleva siempre los descuentos en pantalla para no perder lo que se haya escrito. */
+  async function guardarCorte(cambios: { recalcular?: boolean; desde?: string; hasta?: string; notas?: string; excluidos?: string[] }, mensaje: string) {
+    if (!abierto) return false;
     setOcupado(true);
     try {
       const c = await api<CorteT>(`cortes/${abierto.id}`, { method: "PUT", body: {
-        notas: abierto.notas, recalcular,
-        filas: filas.map((f) => ({ id: f.id, prestamo: f.prestamo, otras: f.otras, nota: f.nota })),
+        notas: abierto.notas,
+        filas: (abierto.filas ?? []).map((f) => ({ id: f.id, prestamo: f.prestamo, otras: f.otras, nota: f.nota })),
+        ...cambios,
       } });
       setAbierto(c); cargar();
-      aviso(recalcular ? "Corte recalculado con la asistencia de hoy." : "Descuentos guardados.");
-    } catch (x) { aviso(x instanceof Error ? x.message : "No se pudo guardar", "error"); } finally { setOcupado(false); }
+      aviso(mensaje);
+      return true;
+    } catch (x) { aviso(x instanceof Error ? x.message : "No se pudo guardar", "error"); return false; } finally { setOcupado(false); }
   }
+
+  const guardarFilas = (recalcular = false) =>
+    guardarCorte({ recalcular }, recalcular ? "Corte recalculado con la asistencia de hoy." : "Descuentos guardados.");
+
+  async function guardarPeriodo() {
+    if (!periodo) return;
+    if (await guardarCorte(periodo, "Periodo cambiado y corte recalculado.")) setPeriodo(null);
+  }
+
+  async function sacar(f: FilaCorteT) {
+    if (!abierto) return;
+    const ok = await confirmar({ titulo: `¿Sacar a ${f.nombre} de este corte?`, texto: "No se le paga en este corte. Su asistencia no se borra: puede volver a incluirlo o pagarle en otro corte.", aceptar: "Sacar del corte" });
+    if (!ok) return;
+    const fuera = (abierto.excluidos ?? []).map((x) => x.trabajador_id);
+    await guardarCorte({ excluidos: [...fuera, f.trabajador_id] }, `${f.nombre} quedó fuera de este corte.`);
+  }
+
+  const incluir = (tid: string, nombre: string) => guardarCorte(
+    { excluidos: (abierto?.excluidos ?? []).map((x) => x.trabajador_id).filter((x) => x !== tid) },
+    `${nombre || "La persona"} volvió al corte.`);
 
   async function cambiarEstado(c: CorteT, accion: "cerrar" | "reabrir") {
     const ok = await confirmar(accion === "cerrar"
@@ -141,7 +165,7 @@ function Pantalla() {
           <Chip tono={cerrado ? "ok" : "alerta"} icono={cerrado ? <Lock className="size-3.5" aria-hidden /> : <LockOpen className="size-3.5" aria-hidden />}>{cerrado ? "Cerrado" : "Abierto"}</Chip></span>}
           acciones={<>
             <Boton variante="secundario" icono={<Download className="size-4" aria-hidden />} onClick={() => exportar(c)} disabled={!filas.length}>Planilla CSV</Boton>
-            {puedeEscribir && !cerrado && <Boton variante="secundario" icono={<RefreshCw className="size-4" aria-hidden />} cargando={ocupado} onClick={() => guardarFilas(filas, true)}>Recalcular</Boton>}
+            {puedeEscribir && !cerrado && <Boton variante="secundario" icono={<RefreshCw className="size-4" aria-hidden />} cargando={ocupado} onClick={() => guardarFilas(true)}>Recalcular</Boton>}
             {puedeEscribir && (cerrado
               ? <Boton variante="secundario" icono={<LockOpen className="size-4" aria-hidden />} onClick={() => cambiarEstado(c, "reabrir")}>Reabrir</Boton>
               : <Boton icono={<Lock className="size-4" aria-hidden />} cargando={ocupado} onClick={() => cambiarEstado(c, "cerrar")} disabled={!filas.length}>Cerrar corte</Boton>)}
@@ -150,7 +174,11 @@ function Pantalla() {
         </Titulo>
 
         {(c.avisos ?? []).map((a) => <div key={a} className="mb-3"><Aviso tono="alerta">{a}</Aviso></div>)}
-        {cerrado && <div className="mb-3"><Aviso tono="ok">Congelado por {c.cerrado_por} el {fechaCorta(c.cerrado_en ?? "")}. Aunque después se corrija la asistencia, estas cifras no cambian.</Aviso></div>}
+        {cerrado && <div className="mb-3"><Aviso tono="ok">Congelado por {c.cerrado_por} el {fechaCorta(c.cerrado_en ?? "")}. La asistencia y el avance de estas fechas quedan bloqueados: para corregirlos, reabra el corte.</Aviso></div>}
+        {puedeEscribir && !cerrado && <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm text-suave">¿Hay días mal cargados? Corríjalos en <Link href="/asistencia" className="font-semibold text-marca-texto hover:underline">Asistencia</Link> y luego pulse <strong>Recalcular</strong>. Sus descuentos se conservan.</p>
+          <Boton variante="secundario" tam="sm" icono={<Pencil className="size-4" aria-hidden />} onClick={() => setPeriodo({ desde: c.desde, hasta: c.hasta, notas: c.notas })}>Editar periodo</Boton>
+        </div>}
 
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Indicador etiqueta="Neto a pagar" valor={fmtCOP(c.totales.neto)} detalle={`${c.totales.personas} personas`} icono={<Banknote className="size-5" aria-hidden />} />
@@ -161,12 +189,13 @@ function Pantalla() {
 
         <Tarjeta className="mt-5" titulo="Planilla del corte" sub={cerrado ? "Tal como se pagó." : "Ajuste los descuentos y cierre el corte cuando esté conforme."}>
           {filas.length === 0 ? <Vacio icono={<Users className="size-6" aria-hidden />} titulo="No hay nadie en este periodo" texto="No se registró asistencia en esas fechas." /> : <>
-            <div className="-mx-4 overflow-x-auto sm:mx-0"><table className="w-full min-w-[900px] text-sm">
+            <div className="relative -mx-4 overflow-x-auto sm:mx-0"><table className="w-full min-w-[900px] text-sm">
               <thead><tr className="border-b border-borde text-left text-xs uppercase tracking-wide text-suave">
                 <th scope="col" className="px-2 py-2 font-semibold">Trabajador</th><th scope="col" className="px-2 py-2 text-right font-semibold">Días</th>
                 <th scope="col" className="px-2 py-2 text-right font-semibold">Devengado</th><th scope="col" className="px-2 py-2 text-right font-semibold">Salud + pensión</th>
                 <th scope="col" className="px-2 py-2 text-right font-semibold">Préstamo</th><th scope="col" className="px-2 py-2 text-right font-semibold">Otros</th>
-                <th scope="col" className="px-2 py-2 font-semibold">Nota</th><th scope="col" className="px-2 py-2 text-right font-semibold">Neto</th></tr></thead>
+                <th scope="col" className="px-2 py-2 font-semibold">Nota</th><th scope="col" className="px-2 py-2 text-right font-semibold">Neto</th>
+                {puedeEscribir && !cerrado && <th scope="col" className="px-2 py-2"><span className="sr-only">Acciones</span></th>}</tr></thead>
               <tbody className="divide-y divide-borde">{filas.map((f, i) => (
                 <tr key={f.id}>
                   <td className="px-2 py-2">
@@ -183,16 +212,28 @@ function Pantalla() {
                   <td className="px-2 py-2">{cerrado ? <span className="text-suave">{f.nota || "—"}</span>
                     : <Input aria-label={`Nota de ${f.nombre}`} maxLength={200} className="min-h-11 w-40 py-1 text-sm pointer-fine:min-h-9" value={f.nota} onChange={(e) => setFila(i, { nota: e.target.value })} />}</td>
                   <td className="num px-2 py-2 text-right font-bold">{fmtCOP(f.neto)}</td>
+                  {puedeEscribir && !cerrado && <td className="px-2 py-2 text-right">
+                    <BotonIcono etiqueta={`Sacar a ${f.nombre} de este corte`} onClick={() => sacar(f)}><UserMinus className="size-4" aria-hidden /></BotonIcono></td>}
                 </tr>))}</tbody>
               <tfoot><tr className="border-t-2 border-borde font-bold"><td className="px-2 py-2.5">Total</td><td /><td className="num px-2 py-2.5 text-right">{fmtCOP(c.totales.devengado + c.totales.auxilio)}</td>
                 <td className="num px-2 py-2.5 text-right">− {fmtCOP(c.totales.salud + c.totales.pension)}</td><td className="num px-2 py-2.5 text-right">− {fmtCOP(c.totales.prestamo)}</td>
-                <td className="num px-2 py-2.5 text-right">− {fmtCOP(c.totales.otras)}</td><td /><td className="num px-2 py-2.5 text-right">{fmtCOP(c.totales.neto)}</td></tr></tfoot>
+                <td className="num px-2 py-2.5 text-right">− {fmtCOP(c.totales.otras)}</td><td /><td className="num px-2 py-2.5 text-right">{fmtCOP(c.totales.neto)}</td>
+                {puedeEscribir && !cerrado && <td />}</tr></tfoot>
             </table></div>
             {puedeEscribir && !cerrado && <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm text-suave">Los préstamos se abonan al cerrar el corte, no antes.</p>
-              <Boton cargando={ocupado} onClick={() => guardarFilas(filas)}>Guardar descuentos</Boton>
+              <Boton cargando={ocupado} onClick={() => guardarFilas()}>Guardar descuentos</Boton>
             </div>}
           </>}
+          {(c.excluidos ?? []).length > 0 && <div className="mt-4 rounded-xl border border-dashed border-borde p-3">
+            <p className="text-sm font-semibold text-tinta">Fuera de este corte</p>
+            <p className="text-xs text-suave">Tienen asistencia en el periodo, pero se sacaron a mano.</p>
+            <ul className="mt-2 flex flex-wrap gap-2">{(c.excluidos ?? []).map((x) => (
+              <li key={x.trabajador_id} className="flex items-center gap-2 rounded-lg bg-marca-50 px-2 py-1 text-sm">
+                {x.nombre || "Trabajador"}
+                {puedeEscribir && !cerrado && <Boton variante="secundario" tam="sm" icono={<UserPlus className="size-3.5" aria-hidden />} cargando={ocupado} onClick={() => incluir(x.trabajador_id, x.nombre)}>Incluir</Boton>}
+              </li>))}</ul>
+          </div>}
         </Tarjeta>
 
         <Tarjeta className="mt-5" titulo="Cómo se calculó" sub="El sustento de cada cifra, congelado con el corte">
@@ -222,6 +263,18 @@ function Pantalla() {
         </Tarjeta>
 
         {puedeEscribir && !cerrado && <div className="mt-5"><Boton variante="secundario" icono={<Trash2 className="size-4" aria-hidden />} onClick={() => borrar(c)}>Eliminar este corte</Boton></div>}
+
+        <Modal abierto={periodo !== null} onCerrar={() => setPeriodo(null)} titulo="Editar el corte" sucio={!!periodo && (periodo.desde !== c.desde || periodo.hasta !== c.hasta || periodo.notas !== c.notas)}
+          pie={<><Boton variante="secundario" onClick={() => setPeriodo(null)}>Cancelar</Boton><Boton onClick={guardarPeriodo} cargando={ocupado} disabled={!periodo?.desde || !periodo?.hasta || periodo.hasta < periodo.desde}>Guardar y recalcular</Boton></>}>
+          {periodo && <div className="space-y-4">
+            <p className="text-sm text-suave">Al cambiar las fechas se vuelve a liquidar con la asistencia de ese periodo. Los descuentos que ya escribió se conservan.</p>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Campo etiqueta="Desde"><Input data-autofocus type="date" value={periodo.desde} onChange={(e) => setPeriodo({ ...periodo, desde: e.target.value })} /></Campo>
+              <Campo etiqueta="Hasta" ayuda="Termine en domingo para que el descanso de la semana entre en este corte."><Input type="date" value={periodo.hasta} min={periodo.desde} max={hoy()} onChange={(e) => setPeriodo({ ...periodo, hasta: e.target.value })} /></Campo>
+            </div>
+            <Campo etiqueta="Nota del corte"><Input maxLength={300} value={periodo.notas} onChange={(e) => setPeriodo({ ...periodo, notas: e.target.value })} /></Campo>
+          </div>}
+        </Modal>
       </>
     );
   }
