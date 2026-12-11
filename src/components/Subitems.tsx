@@ -1,17 +1,18 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { Eraser, Layers, Plus, Scale, ShoppingCart, Trash2, TriangleAlert } from "lucide-react";
+import { Building2, Copy, Eraser, Layers, Plus, Scale, Search, ShoppingCart, Trash2, TriangleAlert } from "lucide-react";
 import { api } from "@/lib/client";
 import { fmtCOP, fmtNum, fmtPct, fechaCorta } from "@/lib/format";
 import { hoy } from "@/lib/fechas";
 import type { ActividadT, CostosItemT } from "@/lib/types";
+import { CopiarSubitems, GeneradorSubitems, type FilaNueva } from "./GeneradorSubitems";
 import { Aviso, Boton, BotonIcono, Campo, Chip, Esqueleto, Input, Modal, Segmentado, Select, useAviso, useConfirmar } from "./ui";
 
-type Fila = { id?: string; nombre: string; um: string; cantidad: string; equivale: string; aporta_avance: boolean; tarifa: string; ejecutado?: number };
+type Fila = { id?: string; nombre: string; ubicacion: string; um: string; cantidad: string; equivale: string; aporta_avance: boolean; tarifa: string; ejecutado?: number };
 type Datos = { item: ActividadT; subitems: ActividadT[]; repartido: number; sin_repartir: number };
 
-const nueva = (um: string, aporta = true): Fila => ({ nombre: "", um, cantidad: "1", equivale: "", aporta_avance: aporta, tarifa: "" });
-const deSubitem = (s: ActividadT): Fila => ({ id: s.id, nombre: s.nombre, um: s.um, cantidad: String(s.cantidad), equivale: s.equivale ? String(s.equivale) : "",
+const nueva = (um: string, aporta = true): Fila => ({ nombre: "", ubicacion: "", um, cantidad: "1", equivale: "", aporta_avance: aporta, tarifa: "" });
+const deSubitem = (s: ActividadT): Fila => ({ id: s.id, nombre: s.nombre, ubicacion: s.ubicacion ?? "", um: s.um, cantidad: String(s.cantidad), equivale: s.equivale ? String(s.equivale) : "",
   aporta_avance: s.aporta_avance, tarifa: s.tarifa == null ? "" : String(s.tarifa), ejecutado: s.ejecutado });
 
 /** Lo que lleva gastado el ítem: mano de obra de la bitácora más las compras y gastos cargados a él o a sus subítems. */
@@ -122,6 +123,8 @@ export function Subitems({ obraId, actividadId, puedeEditar, verCostos, onCerrar
   const [guardando, setGuardando] = useState(false);
   const [vista, setVista] = useState<"subitems" | "costos">("subitems");
   const [recarga, setRecarga] = useState(0);
+  const [panel, setPanel] = useState<null | "generar" | "copiar">(null);
+  const [filtro, setFiltro] = useState("");
 
   useEffect(() => {
     if (!actividadId) return;
@@ -183,23 +186,29 @@ export function Subitems({ obraId, actividadId, puedeEditar, verCostos, onCerrar
     if (!item) return;
     setGuardando(true);
     try {
-      const cuerpo = filas.map((f) => ({ id: f.id, nombre: f.nombre.trim(), um: f.um.trim() || "UND", cantidad: Number(f.cantidad) || 0,
+      const cuerpo = filas.map((f) => ({ id: f.id, nombre: f.nombre.trim(), ubicacion: f.ubicacion.trim(), um: f.um.trim() || "UND", cantidad: Number(f.cantidad) || 0,
         equivale: f.aporta_avance ? Number(f.equivale) || 0 : 0, aporta_avance: f.aporta_avance, tarifa: f.tarifa === "" ? null : Number(f.tarifa) }));
       await api(`obras/${obraId}/actividades/${item.id}/subitems`, { method: "PUT", body: cuerpo });
       aviso(cuerpo.length ? "Subítems guardados" : "El ítem vuelve a medirse completo");
       onGuardado();
-      onCerrar();
+      cerrar();
     } catch (x) { aviso(x instanceof Error ? x.message : "Error", "error"); }
     finally { setGuardando(false); }
   }
 
+  const sinCambios = !ed || ed.aid !== actividadId;
+  const guardados = res?.aid === actividadId ? res.filas.length : 0;
+  const t = filtro.trim().toLowerCase();
+  const visibles = filas.map((f, i) => ({ f, i })).filter(({ f }) => !t || `${f.nombre} ${f.ubicacion}`.toLowerCase().includes(t));
+  function cerrar() { setPanel(null); setFiltro(""); onCerrar(); }
+
   const incompleto = filas.some((f) => !f.nombre.trim() || !(Number(f.cantidad) > 0) || (f.aporta_avance && !(Number(f.equivale) > 0)));
 
   return (
-    <Modal abierto={!!actividadId} onCerrar={onCerrar} titulo={item ? item.nombre : "Ítem del contrato"}
-      pie={vista === "costos" ? <Boton type="button" variante="secundario" onClick={onCerrar}>Cerrar</Boton>
-        : puedeEditar ? <><Boton type="button" variante="secundario" onClick={onCerrar}>Cancelar</Boton>
-        <Boton type="button" cargando={guardando} disabled={pasado || incompleto} onClick={guardar}>Guardar</Boton></> : <Boton type="button" variante="secundario" onClick={onCerrar}>Cerrar</Boton>}>
+    <Modal abierto={!!actividadId} onCerrar={cerrar} titulo={item ? item.nombre : "Ítem del contrato"}
+      pie={vista === "costos" ? <Boton type="button" variante="secundario" onClick={cerrar}>Cerrar</Boton>
+        : puedeEditar ? <><Boton type="button" variante="secundario" onClick={cerrar}>Cancelar</Boton>
+        <Boton type="button" cargando={guardando} disabled={pasado || incompleto} onClick={guardar}>Guardar</Boton></> : <Boton type="button" variante="secundario" onClick={cerrar}>Cerrar</Boton>}>
       {error && <Aviso tono="error">{error}</Aviso>}
       {!d && !error && <Esqueleto className="h-40" />}
       {verCostos && item && <div className="mb-4">
@@ -216,7 +225,7 @@ export function Subitems({ obraId, actividadId, puedeEditar, verCostos, onCerrar
 
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-borde bg-fondo p-3 text-sm">
             <Chip tono={pasado ? "error" : repartido ? "info" : "neutro"}>Repartido {fmtNum(repartido)} {item.um}</Chip>
-            <Chip tono={pasado ? "error" : falta > 0 ? "alerta" : "ok"}>{pasado ? `Se pasó por ${fmtNum(-falta)} ${item.um}` : falta > 0 ? `Falta por repartir ${fmtNum(falta)} ${item.um}` : "Repartido completo"}</Chip>
+            <Chip tono={pasado ? "error" : falta > 1e-6 ? "alerta" : "ok"}>{pasado ? `Se pasó por ${fmtNum(-falta)} ${item.um}` : falta > 1e-6 ? `Falta por repartir ${fmtNum(falta)} ${item.um}` : "Repartido completo"}</Chip>
             {puedeEditar && conAvance.length > 0 && <Boton type="button" tam="sm" variante="secundario" icono={<Scale className="size-4" aria-hidden />} onClick={parejo}>Repartir parejo</Boton>}
             {puedeEditar && item.ejecutado > 0 && <Boton type="button" tam="sm" variante="fantasma" icono={<Eraser className="size-4" aria-hidden />} onClick={() => borrarAvance(item.id, item.nombre, true)}>Borrar todo el avance</Boton>}
           </div>
@@ -224,8 +233,15 @@ export function Subitems({ obraId, actividadId, puedeEditar, verCostos, onCerrar
 
           {filas.length === 0 && <p className="text-sm text-suave">Sin subítems: el avance se registra directo sobre el ítem, en {item.um}.</p>}
 
+          {filas.length > 12 && (
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-suave" aria-hidden />
+              <Input aria-label="Buscar subítem" className="pl-9" placeholder={`Buscar entre los ${filas.length} subítems (ej. 1203 o Piso 12)`} value={filtro} onChange={(e) => setFiltro(e.target.value)} />
+            </div>)}
+          {t && <p className="text-sm text-suave">{visibles.length} de {filas.length} subítems coinciden.</p>}
+
           <ul className="space-y-3">
-            {filas.map((f, i) => (
+            {visibles.map(({ f, i }) => (
               <li key={f.id ?? `n${i}`} className="rounded-xl border border-borde bg-tarjeta p-3">
                 <div className="flex items-start gap-2">
                   <div className="grid flex-1 gap-2 sm:grid-cols-[1fr_6rem_7rem]">
@@ -235,7 +251,8 @@ export function Subitems({ obraId, actividadId, puedeEditar, verCostos, onCerrar
                   </div>
                   {puedeEditar && <BotonIcono peligro etiqueta={`Quitar ${f.nombre || "subítem"}`} onClick={() => setFilas(filas.filter((_, k) => k !== i))}><Trash2 className="size-4" aria-hidden /></BotonIcono>}
                 </div>
-                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                <div className="mt-2 grid gap-2 sm:grid-cols-[8rem_1fr_1fr]">
+                  <Campo etiqueta="Ubicación"><Input value={f.ubicacion} maxLength={60} disabled={!puedeEditar} placeholder="Piso 1" onChange={(e) => set(i, { ubicacion: e.target.value })} /></Campo>
                   {f.aporta_avance ? (
                     <Campo etiqueta={`Equivale a (${item.um} del ítem)`} ayuda={Number(f.equivale) > 0 && item.cantidad ? `${fmtPct(Number(f.equivale) / item.cantidad)} del ítem` : "Cuánto del contrato se completa al terminarlo"}>
                       <Input type="number" min={0} step="any" inputMode="decimal" className="num" value={f.equivale} disabled={!puedeEditar} onChange={(e) => set(i, { equivale: e.target.value })} />
@@ -261,12 +278,24 @@ export function Subitems({ obraId, actividadId, puedeEditar, verCostos, onCerrar
             ))}
           </ul>
 
-          {puedeEditar && (
+          {puedeEditar && panel === "generar" && (
+            <GeneradorSubitems um={item.um} falta={Math.max(falta, 0)} existentes={filas.map((f) => f.nombre)} onCancelar={() => setPanel(null)}
+              onAgregar={(nuevas: FilaNueva[]) => { setFilas([...filas, ...nuevas]); setPanel(null); setFiltro(""); }} />
+          )}
+          {puedeEditar && panel === "copiar" && (
+            <CopiarSubitems obraId={obraId} item={item} cuantos={guardados} onCancelar={() => setPanel(null)}
+              onListo={() => { setPanel(null); onGuardado(); }} />
+          )}
+          {puedeEditar && !panel && (
             <div className="flex flex-wrap gap-2">
               <Boton type="button" variante="secundario" icono={<Plus className="size-4" aria-hidden />} onClick={() => setFilas([...filas, nueva(item.um)])}>Agregar subítem</Boton>
+              <Boton type="button" variante="secundario" icono={<Building2 className="size-4" aria-hidden />} onClick={() => setPanel("generar")}>Generar por pisos</Boton>
               <Boton type="button" variante="fantasma" icono={<Layers className="size-4" aria-hidden />} onClick={() => setFilas([...filas, nueva("UND", false)])}>Agregar costo de apoyo</Boton>
+              {guardados > 0 && <Boton type="button" variante="fantasma" icono={<Copy className="size-4" aria-hidden />} disabled={!sinCambios}
+                title={sinCambios ? undefined : "Guarde primero los cambios"} onClick={() => setPanel("copiar")}>Copiar a otros ítems</Boton>}
             </div>
           )}
+          {puedeEditar && !panel && guardados > 0 && !sinCambios && <p className="text-xs text-suave">Para copiar los subítems a otros ítems, guarde primero los cambios.</p>}
           {incompleto && puedeEditar && <p className="flex items-center gap-1.5 text-sm text-suave"><TriangleAlert className="size-4 shrink-0" aria-hidden /> Cada subítem necesita nombre, cuántos hay y, si da avance, su equivalencia.</p>}
         </div>
       )}
