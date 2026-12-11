@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Copy, KeyRound, Plus, Power, SearchX, ShieldCheck, UserPlus, Users } from "lucide-react";
+import { Copy, KeyRound, Link2, Plus, Power, SearchX, ShieldCheck, UserPlus, Users } from "lucide-react";
+import { enlaceEmpresa } from "@/lib/branding";
 import { api } from "@/lib/client";
 import { useSession } from "@/lib/session";
 import { fechaHora, ROL_TEXTO } from "@/lib/format";
@@ -26,6 +27,10 @@ export default function Usuarios() {
   const [clave, setClave] = useState<{ correo: string; password: string } | null>(null);
   const [creando, setCreando] = useState(false);
   const puede = !me.solo_lectura && me.licencia?.escritura;
+  // Enlace único de la empresa (el origen solo se conoce en el navegador)
+  const [enlace, setEnlace] = useState("");
+  useEffect(() => { const s = me.empresa?.slug; if (s) void Promise.resolve().then(() => setEnlace(enlaceEmpresa(s))); }, [me.empresa?.slug]);
+  const copiar = (texto: string, msg: string) => { void navigator.clipboard?.writeText(texto); aviso(msg); };
 
   const cargar = useCallback(() => api<U[]>("empresa/usuarios").then(setLista).catch((e) => setError(e.message)), []);
   useEffect(() => { if (tieneModulo("usuarios")) void cargar(); }, [cargar, tieneModulo]);
@@ -86,6 +91,16 @@ export default function Usuarios() {
     <>
       <Titulo sub="Cada rol trae sus módulos; usted puede darle o quitarle módulos y alertas a cada persona."
         acciones={puede && <Boton icono={<Plus className="size-4" aria-hidden />} onClick={abrirNuevo}>Nuevo usuario</Boton>}>Usuarios</Titulo>
+      {enlace && (
+        <section aria-labelledby="enlace-titulo" className="mb-5 rounded-xl border border-borde bg-white p-4">
+          <h2 id="enlace-titulo" className="flex items-center gap-2 font-semibold text-tinta"><Link2 className="size-4 text-marca-texto" aria-hidden />Enlace de acceso de su empresa</h2>
+          <p className="mt-1 text-sm text-suave">Entréguelo a cada persona junto con su usuario. Desde ese enlace entra sin escribir el código de empresa y, si instala la app en el celular, la app queda amarrada a su empresa.</p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <code className="min-w-0 flex-1 break-all rounded-lg bg-fondo px-3 py-2.5 text-sm font-semibold text-tinta">{enlace}</code>
+            <Boton variante="secundario" icono={<Copy className="size-4" aria-hidden />} onClick={() => copiar(enlace, "Enlace copiado")}>Copiar enlace</Boton>
+          </div>
+        </section>
+      )}
       {error && <Aviso tono="error">{error}</Aviso>}
       {!lista && !error && <div className="space-y-3">{[0, 1, 2].map((i) => <Esqueleto key={i} className="h-16" />)}</div>}
       {lista && lista.length > 0 && <Buscador className="mb-4 max-w-sm" etiqueta="Buscar por nombre o correo" valor={q} onChange={setQ} />}
@@ -147,9 +162,12 @@ export default function Usuarios() {
         pie={<Boton onClick={() => setClave(null)}>Listo, ya la copié</Boton>}>
         <div className="space-y-3">
           <Aviso tono="alerta">Cópiela y entréguela ahora: <strong>no se volverá a mostrar</strong>. La persona deberá cambiarla al ingresar.</Aviso>
+          {enlace && <p className="text-sm">Enlace de acceso: <strong className="break-all">{enlace}</strong></p>}
           <p className="text-sm">Usuario: <strong className="break-all">{clave?.correo}</strong></p>
           <div className="flex items-center gap-2"><code className="num min-w-0 flex-1 break-all rounded-lg bg-fondo px-3 py-3 text-base font-semibold text-tinta">{clave?.password}</code>
-            <Boton variante="secundario" icono={<Copy className="size-4" aria-hidden />} onClick={() => { void navigator.clipboard?.writeText(clave?.password ?? ""); aviso("Copiada"); }}>Copiar</Boton></div>
+            <Boton variante="secundario" icono={<Copy className="size-4" aria-hidden />} onClick={() => copiar(clave?.password ?? "", "Copiada")}>Copiar</Boton></div>
+          {enlace && <Boton variante="secundario" className="w-full" icono={<Copy className="size-4" aria-hidden />}
+            onClick={() => copiar(`Ingrese en: ${enlace}\nUsuario: ${clave?.correo}\nContraseña temporal: ${clave?.password}\n(Al entrar le pedirá cambiarla.)`, "Datos de acceso copiados")}>Copiar todo para enviar</Boton>}
         </div>
       </Modal>
     </>

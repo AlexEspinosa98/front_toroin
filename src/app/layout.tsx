@@ -14,10 +14,10 @@ export const metadata: Metadata = {
 };
 export const viewport: Viewport = { themeColor: "#19185A", width: "device-width", initialScale: 1, viewportFit: "cover" };
 
+// El <link rel="manifest"> lo pone cada pantalla: el enlace de una empresa (/codigo) usa el manifiesto de esa empresa.
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="es" className={inter.variable}>
-      <head><link rel="manifest" href="/api/manifest" crossOrigin="use-credentials" /></head>
       <body className="min-h-screen antialiased">{children}<RegistrarSW /></body>
     </html>
   );

@@ -23,6 +23,8 @@ export function LoginForm({ slugFijo }: { slugFijo?: string }) {
     const host = slugFijo ?? slugDesdeHost(window.location.host);
     const guardado = (() => { try { return localStorage.getItem("empresa") ?? ""; } catch { return ""; } })();
     const s = host ?? params.get("empresa") ?? guardado;
+    // Entrar por el enlace de la empresa la deja recordada: al cerrar sesión o vencer, se vuelve a ese enlace
+    if (host) try { localStorage.setItem("empresa", host); } catch {}
     // localStorage y el host solo existen en el navegador: se leen al montar y se aplican fuera del cuerpo del efecto
     void Promise.resolve().then(() => { setFijo(!!host); setSlug(s); });
   }, [params, slugFijo]);
